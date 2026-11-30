@@ -62,7 +62,7 @@ npm run tauri dev    # 開発起動
 - **更新の提案**: [Dependabot](https://docs.github.com/ja/code-security/dependabot) が、毎週月曜に依存の更新をプルリクエストで提案します(`.github/dependabot.yml`)。公開から 14 日未満のバージョンは対象にしません(供給網攻撃への備え)。
 - **npm の追加の備え**: `.npmrc` の `min-release-age=14` で、npm も公開から 14 日未満のバージョンを解決しません。
 - **緊急の修正**: 実際に影響のある脆弱性の修正など、緊急性が高いものは、14 日未満でもすぐに取り込みます。
-- **失敗が残る場合**: 修正版がない、または上流(Tauri(glib、zbus 系など))の更新待ちの検出は、検査が失敗のまま残ることがあります。
+- **失敗が残る場合**: 修正版がない、または上流（Tauri の内部依存の glib、zbus 系など。Linux 向けで、Windows のインストーラーには入りません）の更新待ちの検出と、メンテナンス終了の通知（chrono）は、`src-tauri/osv-scanner.toml` に理由と期限つきで書いて、無視しています。
 
 ## ダウンロード
 
