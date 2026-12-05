@@ -4,100 +4,95 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
 
 jobs:
-  bump-version:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-
-      - name: Compute next version (各桁9で繰り上げ)
-        id: next
-        run: |
-          node -e '
-            const fs = require("fs");
-            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-            let [major, minor, patch] = pkg.version.split(".").map(Number);
-            patch += 1;
-            if (patch > 9) { patch = 0; minor += 1; }
-            if (minor > 9) { minor = 0; major += 1; }
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${major}.${minor}.${patch}\n`);
-          '
-
-      - name: Bump package.json / package-lock.json
-        run: npm version ${{ steps.next.outputs.version }} --no-git-tag-version --allow-same-version
-
-      - name: Bump tauri.conf.json / Cargo.toml / Cargo.lock
-        run: |
-          node -e '
-            const fs = require("fs");
-            const next = process.argv[1];
-
-            const confPath = "src-tauri/tauri.conf.json";
-            fs.writeFileSync(confPath, fs.readFileSync(confPath, "utf8").replace(/"version":\s*"[^"]+"/, `"version": "${next}"`));
-
-            const tomlPath = "src-tauri/Cargo.toml";
-            fs.writeFileSync(tomlPath, fs.readFileSync(tomlPath, "utf8").replace(/^version = "[^"]+"/m, `version = "${next}"`));
-
-            const lockPath = "src-tauri/Cargo.lock";
-            fs.writeFileSync(lockPath, fs.readFileSync(lockPath, "utf8").replace(/(name = "progress-list"\nversion = ")[^"]+(")/, `$1${next}$2`));
-          ' ${{ steps.next.outputs.version }}
-
-      - name: Commit and push
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
-          git commit -m "chore: bump version to v${{ steps.next.outputs.version }}"
-          git push
-
-  release:
-    needs: bump-version
-    permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: windows-latest
-            args: ""
-          - platform: macos-latest
-            args: "--target universal-apple-darwin"
-    runs-on: ${{ matrix.platform }}
+  build:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: main
+          fetch-depth: 0
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-dotnet@v6
         with:
-          node-version: 22
+          dotnet-version: '11.0.x'
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - name: Build
+        run: dotnet build src/ProgressList/ProgressList.csproj -c Release
 
-      - name: Install frontend dependencies
-        run: npm ci --ignore-scripts
+      - name: Test
+        run: dotnet test tests/ProgressList.Tests/ProgressList.Tests.csproj -c Release
 
-      - name: Get version
+      - name: Compute next version
         id: version
-        shell: bash
-        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+        shell: pwsh
+        run: |
+          $csprojContent = Get-Content src/ProgressList/ProgressList.csproj -Raw
+          $current = [version]([regex]::Match($csprojContent, '<Version>([^<]+)</Version>').Groups[1].Value)
 
-      - uses: tauri-apps/tauri-action@v1
+          $tags = git tag --list 'v*' | ForEach-Object {
+            try { [version]($_ -replace '^v', '') } catch { $null }
+          } | Where-Object { $_ } | Sort-Object -Descending
+
+          $latestTag = if ($tags.Count -gt 0) { $tags[0] } else { [version]'0.0.0' }
+
+          if ($current -gt $latestTag) {
+            $next = $current
+          } else {
+            $nextBuild = $latestTag.Build + 1
+            if ($nextBuild -gt 9) {
+              $next = [version]"$($latestTag.Major).$($latestTag.Minor + 1).0"
+            } else {
+              $next = [version]"$($latestTag.Major).$($latestTag.Minor).$nextBuild"
+            }
+          }
+
+          $nextStr = "$($next.Major).$($next.Minor).$($next.Build)"
+          Write-Output "version=$nextStr" >> $env:GITHUB_OUTPUT
+
+      - name: Update version files
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+
+          (Get-Content version.json -Raw) -replace '"version":\s*"[^"]+"', "`"version`": `"$v`"" |
+            Set-Content version.json -NoNewline
+
+          (Get-Content src/ProgressList/ProgressList.csproj -Raw) -replace '<Version>[^<]+</Version>', "<Version>$v</Version>" |
+            Set-Content src/ProgressList/ProgressList.csproj -NoNewline
+
+          (Get-Content installer/setup.iss -Raw) -replace '#define MyAppVersion "[^"]+"', "#define MyAppVersion `"$v`"" |
+            Set-Content installer/setup.iss -NoNewline
+
+      - name: Commit version bump and tag
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add version.json src/ProgressList/ProgressList.csproj installer/setup.iss
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) { git commit -m "v${v}: バージョン更新 (CI自動)" }
+          git tag "v$v"
+          git push origin HEAD:main
+          git push origin "v$v"
+
+      - name: Publish self-contained win-x64
+        run: dotnet publish src/ProgressList/ProgressList.csproj -c Release -r win-x64 --self-contained true
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\setup.iss
+
+      - name: Create GitHub Release
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: v${{ steps.version.outputs.version }}
-          releaseName: "progress-list v${{ steps.version.outputs.version }}"
-          releaseBody: "progress-list v${{ steps.version.outputs.version }} のインストーラーです。"
-          releaseDraft: false
-          prerelease: false
-          args: ${{ matrix.args }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          gh release create "v$v" installer/Output/*.exe --title "v$v" --generate-notes

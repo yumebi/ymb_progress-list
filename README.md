@@ -1,6 +1,9 @@
 # 進行状況リスト (progress-list)
 
-案件の進行状況を管理し、メール等に貼り付けられるテキスト一覧を出力するTauriアプリ。
+案件の進行状況を管理し、メール等に貼り付けられるテキスト一覧を出力する、Windows 用のローカルデスクトップアプリ。
+C# / .NET 11 の WinForms 製。サーバー不使用で、データは自分のPCにJSONファイルとして保存します。
+
+![スクリーンショット](docs/screenshot.png)
 
 ## 主な機能
 
@@ -24,64 +27,64 @@
 
 - カテゴリ(`■サンプルカテゴリA` など)は「＋カテゴリ追加」で自由に追加・改名・並べ替え・削除可。
 - 各カテゴリ内は日付昇順に自動ソート(日付未定は先頭。年だけ・年月だけの指定も可)。
-- プルダウンの選択肢(済・ステータス・発注書)はツールバーの **マスタ設定** で追加・削除・並べ替え可。
+- プルダウンの選択肢(済・ステータス・発注書)は **マスタ設定** で追加・削除・並べ替え可。
+- **カテゴリのテンプレート**: カテゴリの案件の並びをテンプレートとして保存し、あとから追加できる。
+- **月次集計**: 月ごとの件数・完了数・平均進捗を表示。月を選ぶと、その月の案件だけに絞り込める。
 - 画面右上で **ダーク/ライト** 切り替え(初期値はダーク)。
-- 各列の幅・出力プレビューの幅は、列見出しや境界のハンドルをドラッグして変更可能(設定は自動保存)。
+- 各列の幅は、見出しの列の境目をドラッグして変更可能。右の出力プレビューの幅は、仕切りをドラッグして変更可能(設定は自動保存)。
 - **コピー** でクリップボードへ、**.txt保存** でファイル出力。
-- データは `%APPDATA%\com.yumebi.progress-list\data.json` に自動保存(変更の500ms後)。
-- 旧形式のデータは起動時に自動変換される([storage.ts](src/storage.ts) の `migrate`)。
+- **本体の更新確認**: 起動時に、GitHub で公開済みの最新リリースを確認し、新しい版があれば知らせる。
+- **データの保護**: 保存は原子的(一時ファイル＋rename)。直前の正常なファイルを `.bak` に残す。壊れたファイルを読んだときは、
+  黙って空にせず、退避してからバックアップで復元し、画面で知らせる。
+- 変更は自動保存(変更の500ms後)。**ウインドウ位置の保存**、**二重起動の防止**。
+- 旧形式のデータは、起動時に自動で変換される。
+
+データ保存先: `%APPDATA%\com.yumebi.progress-list\data.json`
 
 ## 開発環境のセットアップ
 
-```bash
-npm install
-npm run tauri dev    # 開発起動
+[.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) が必要です。
+
+```
+dotnet build ProgressList.slnx
+dotnet run --project src/ProgressList
+dotnet test tests/ProgressList.Tests
 ```
 
 ## 技術スタック
 
-| 用途 | ライブラリ/ツール |
-|---|---|
-| フレームワーク | [Tauri v2](https://v2.tauri.app/)(2.12 系) |
-| フロントエンド | React 19 + TypeScript 7 |
-| ビルドツール | Vite 8 |
-| 永続化 | tauri-plugin-store(ブラウザ実行時はlocalStorage) |
-| その他プラグイン | tauri-plugin-clipboard-manager / tauri-plugin-dialog / tauri-plugin-fs / tauri-plugin-opener / tauri-plugin-single-instance / tauri-plugin-window-state |
-| CI/CD | GitHub Actions(mainへのpushで自動ビルド・バージョン採番・Release公開) |
+- **言語／フレームワーク**: C# / .NET 11(`net11.0-windows`)＋ WinForms。WebView2 を使わないため、メモリが小さい。
+- **構成**: 画面に依存しない部分は `src/ProgressList.Core`(データの保存・復元・変換、ソート、出力テキスト生成、月次集計、更新確認)。
+  画面は `src/ProgressList`(WinForms)。
+- **データ永続化**: JSON(`data.json`)、`%APPDATA%\com.yumebi.progress-list\` 配下に保存(DB不使用)。
+  Tauri 版(〜v1.x)と同じ形式・同じ場所なので、移行は不要。
+- **テスト**: xUnit(`tests/ProgressList.Tests`)。データの保存・復元、変換、ソート、出力テキスト、月次集計を検査。
+- **脆弱性検査**: OSV-Scanner(NuGet の依存を毎週検査)。
+- **インストーラー**: Inno Setup(`installer/setup.iss`)。ランタイム同梱(.NET のインストールは不要)。
+- **CI/CD**: GitHub Actions(`.github/workflows/release.yml`)。main への push で、バージョン自動採番→
+  ビルド→テスト→インストーラー作成→GitHub Release 公開まで自動化。
 
-## プロジェクト構成
+## v2.0 での変更(Tauri 版から)
 
-- `src/format.ts` — ソート・出力テキスト生成
-- `src/storage.ts` — tauri-plugin-store による永続化+旧データ変換(ブラウザ実行時はlocalStorage)
-- `src/seed.ts` — 初回起動時の初期データ
-- `src/App.tsx` — UI全体(カテゴリ/案件編集・マスタ設定・プレビュー・テーマ切替)
+- Tauri(WebView2)から .NET 11 の WinForms に、作り直しました。メモリが小さくなり、起動も速くなりました。
+- データの形式と保存場所は、そのままです。
+- 古い版(Tauri 版)は、別のアプリとしてインストールされています。v2.0 を入れたあとは、
+  Windows の「設定」→「アプリ」から、古い「progress-list」を、アンインストールしてください。
+- macOS 版は、v2.0 では、提供していません。
 
 ## セキュリティと依存関係の更新
 
 - **脆弱性の検査**: 依存ライブラリの既知の脆弱性を、[OSV-Scanner](https://google.github.io/osv-scanner/) で、push・プルリクエスト・毎週月曜(10:00 JST)に自動で検査します(`.github/workflows/osv-scanner.yml`)。見つかるとこのワークフローが失敗します(リリースのワークフローとは独立で、リリースは止めません)。
 - **更新の提案**: [Dependabot](https://docs.github.com/ja/code-security/dependabot) が、毎週月曜に依存の更新をプルリクエストで提案します(`.github/dependabot.yml`)。公開から 14 日未満のバージョンは対象にしません(供給網攻撃への備え)。
-- **npm の追加の備え**: `.npmrc` の `min-release-age=14` で、npm も公開から 14 日未満のバージョンを解決しません。
 - **緊急の修正**: 実際に影響のある脆弱性の修正など、緊急性が高いものは、14 日未満でもすぐに取り込みます。
-- **失敗が残る場合**: 修正版がない、または上流（Tauri の内部依存の glib、zbus 系など。Linux 向けで、Windows のインストーラーには入りません）の更新待ちの検出と、メンテナンス終了の通知（chrono）は、`src-tauri/osv-scanner.toml` に理由と期限つきで書いて、無視しています。
+- **失敗が残る場合**: 修正版がない、または上流(NuGet のパッケージ)の更新待ちの検出は、検査が失敗のまま残ることがあります。
 
 ## ダウンロード
 
-[Releases](../../releases) ページからWindows/macOS用インストーラーをダウンロードできます(タグpush時にCIが自動ビルド・公開)。
-
-**Windows**
-
-- `progress-list_x.y.z_x64-setup.exe` — NSIS形式のセットアップ(推奨)
-- `progress-list_x.y.z_x64_en-US.msi` — MSI形式
-
-いずれかを実行するとアプリがインストールされ、スタートメニューから起動できます。
+[Releases](../../releases) ページから、インストーラー(`ProgressList-Setup-x.y.z.exe`)をダウンロードできます
+(main への push 時に、CI が自動でビルド・公開)。
 
 ※ Windows Defender が警告を出す場合があります。「詳細情報」→「実行」で起動してください。
-
-**macOS**
-
-- `progress-list_x.y.z_universal.dmg` — Intel/Apple Silicon両対応のディスクイメージ
-
-マウントしてApplicationsフォルダにドラッグしてください。署名なしビルドのため、初回起動時はFinderで本体を右クリック→「開く」が必要な場合があります。
 
 ## ライセンス
 

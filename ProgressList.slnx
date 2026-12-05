@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/ProgressList.Core/ProgressList.Core.csproj" />
+  <Project Path="src/ProgressList/ProgressList.csproj" />
+  <Project Path="tests/ProgressList.Tests/ProgressList.Tests.csproj" />
+</Solution>
